@@ -1,0 +1,4 @@
+interface:
+  display_name: "表格图片文字替换"
+  short_description: "精确替换扫描表格文字、扩展行高并保留所有非目标原图像素"
+  default_prompt: "使用 $editing-table-image-text 精确替换这张表格图片中的指定文字。"

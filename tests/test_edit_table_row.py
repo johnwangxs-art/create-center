@@ -1,0 +1,281 @@
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = SKILL_ROOT / "scripts" / "edit_table_row.py"
+FONT = Path("/System/Library/Fonts/Supplemental/Arial.ttf")
+
+
+class EditTableRowTest(unittest.TestCase):
+    def test_auto_wrap_keeps_project_code_tail_together_when_it_fits(self):
+        spec = importlib.util.spec_from_file_location("edit_table_row", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        font = ImageFont.truetype(str(FONT), 24)
+        tail = "/ABC123/ZZ"
+        max_width = int(font.getlength(tail)) + 2
+        lines = module.wrap_text("ABCDEFGHIJKLMN" + tail, font, max_width)
+        self.assertEqual("".join(lines), "ABCDEFGHIJKLMN" + tail)
+        self.assertIn(tail, lines)
+
+    def test_preserves_pixels_and_rebuilds_only_the_target_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source_path = tmp / "source.png"
+            output_png = tmp / "edited.png"
+            output_jpg = tmp / "edited.jpg"
+            preview = tmp / "preview.png"
+            config_path = tmp / "config.json"
+
+            source = Image.new("RGB", (200, 240), "white")
+            draw = ImageDraw.Draw(source)
+            for x in (20, 60, 120, 160, 190):
+                draw.line((x, 50, x, 209), fill=(35, 35, 35), width=2)
+            draw.line((20, 50, 190, 50), fill=(35, 35, 35), width=2)
+            draw.line((20, 90, 190, 90), fill=(35, 35, 35), width=2)
+            draw.line((20, 120, 190, 120), fill=(35, 35, 35), width=2)
+
+            # Source screenshot ink: deliberately low in the row.
+            draw.rectangle((29, 72, 51, 79), fill=(18, 18, 18))
+            draw.rectangle((129, 68, 151, 78), fill=(28, 28, 28))
+            draw.rectangle((169, 71, 184, 77), fill=(38, 38, 38))
+            # Old target text that must disappear.
+            draw.rectangle((67, 65, 111, 75), fill=(12, 12, 12))
+            # Distinctive lower content for exact-shift verification.
+            for y in range(91, 210):
+                draw.point((25 + (y % 150), y), fill=(y % 251, 40, 90))
+            # A visually blank scan can still contain isolated compression noise.
+            draw.point((199, 239), fill=(210, 210, 210))
+            source.save(source_path)
+
+            config = {
+                "input": str(source_path),
+                "output_png": str(output_png),
+                "output_jpg": str(output_jpg),
+                "preview": str(preview),
+                "row": {
+                    "top": 52,
+                    "lower_start": 90,
+                    "expand_by": 30,
+                    "canvas_mode": "preserve",
+                },
+                "target": {
+                    "box": [62, 52, 119, 90],
+                    "text_x": 66,
+                    "lines": ["NEW"],
+                    "font_path": str(FONT),
+                    "font_size": 18,
+                    "line_advance": 20,
+                    "color": "#000000",
+                    "weight_offset_px": 1,
+                },
+                "preserve_boxes": [
+                    [22, 52, 59, 90],
+                    [122, 52, 159, 90],
+                    [162, 52, 189, 90],
+                ],
+                "line_strips": [
+                    [18, 23],
+                    [58, 63],
+                    [118, 123],
+                    [158, 163],
+                    [188, 193],
+                ],
+                "background": [255, 255, 255],
+                "ink_threshold": 100,
+                "background_threshold": 240,
+                "jpeg_quality": 98,
+                "scanner_effect": {"enabled": False},
+            }
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+
+            completed = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertTrue(output_png.exists())
+            self.assertTrue(output_jpg.exists())
+            self.assertTrue(preview.exists())
+
+            edited = Image.open(output_png).convert("RGB")
+            self.assertEqual(edited.size, source.size)
+            self.assertIsNone(
+                ImageChops.difference(
+                    edited.crop((0, 0, 200, 52)), source.crop((0, 0, 200, 52))
+                ).getbbox()
+            )
+            self.assertIsNone(
+                ImageChops.difference(
+                    edited.crop((0, 120, 200, 240)),
+                    source.crop((0, 90, 200, 210)),
+                ).getbbox()
+            )
+
+            gray = edited.convert("L")
+            row_center = (52 + 120) / 2
+            for x1, x2 in ((22, 59), (122, 159), (162, 189)):
+                points = [
+                    (x, y)
+                    for y in range(52, 120)
+                    for x in range(x1, x2)
+                    if gray.getpixel((x, y)) < 100
+                ]
+                y_min = min(y for _, y in points)
+                y_max = max(y for _, y in points)
+                self.assertLessEqual(
+                    abs((y_min + y_max) / 2 - row_center),
+                    1,
+                    (x1, x2, y_min, y_max, row_center),
+                )
+
+            for x in (20, 60, 120, 160, 190):
+                self.assertTrue(
+                    all(gray.getpixel((x, y)) < 180 for y in range(52, 120)), x
+                )
+
+            target_pixels = [
+                edited.getpixel((x, y))
+                for y in range(52, 120)
+                for x in range(62, 119)
+            ]
+            self.assertIn((0, 0, 0), target_pixels)
+            self.assertEqual(edited.getpixel((70, 66)), (255, 255, 255))
+
+    def test_supports_half_pixel_weight_and_wraps_text_to_cell_width(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source_path = tmp / "source.png"
+            config_path = tmp / "config.json"
+            half_png = tmp / "half.png"
+            half_jpg = tmp / "half.jpg"
+            half_report = tmp / "half-report.json"
+            no_scan_png = tmp / "half-no-scan.png"
+            no_scan_jpg = tmp / "half-no-scan.jpg"
+            regular_png = tmp / "regular.png"
+            regular_jpg = tmp / "regular.jpg"
+
+            source = Image.new("RGB", (120, 140), "white")
+            draw = ImageDraw.Draw(source)
+            draw.line((10, 10, 10, 49), fill="black", width=2)
+            draw.line((110, 10, 110, 49), fill="black", width=2)
+            draw.line((10, 10, 110, 10), fill="black", width=2)
+            draw.line((10, 30, 110, 30), fill="black", width=2)
+            source.save(source_path)
+
+            text = "ABCDEFGHIJKLMN"
+            config = {
+                "input": str(source_path),
+                "output_png": str(half_png),
+                "output_jpg": str(half_jpg),
+                "report": str(half_report),
+                "row": {
+                    "top": 12,
+                    "lower_start": 30,
+                    "expand_by": 80,
+                    "canvas_mode": "preserve",
+                },
+                "target": {
+                    "box": [12, 12, 109, 30],
+                    "text_x": 14,
+                    "text": text,
+                    "font_path": str(FONT),
+                    "font_size": 24,
+                    "line_advance": 24,
+                    "max_text_width": 50,
+                    "color": "#000000",
+                    "weight_offset_px": 0.5,
+                },
+                "preserve_boxes": [],
+                "line_strips": [[8, 13], [108, 113]],
+                "background": [255, 255, 255],
+                "scanner_effect": {
+                    "enabled": True,
+                    "edge_padding_px": 2,
+                    "optical_blur_radius_px": 0.25,
+                    "base_ink_opacity": 0.95,
+                    "low_frequency_variation": 0.018,
+                    "vertical_banding": 0.006,
+                    "horizontal_scan_variation": 0.004,
+                    "fine_grain": 0.004,
+                    "dropout_probability": 0.0012,
+                    "seed": 123456,
+                },
+            }
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            half = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(half.returncode, 0, half.stderr)
+
+            report = json.loads(half_report.read_text(encoding="utf-8"))
+            self.assertEqual(report["target"]["weight_offset_px"], 0.5)
+            self.assertEqual(report["target"]["font_size"], 24)
+            self.assertEqual(report["target"]["line_advance"], 24)
+            self.assertEqual(report["target"]["max_text_width"], 50)
+            self.assertEqual(report["target"]["wrap_mode"], "automatic")
+            scanner = report["scanner_effect"]
+            self.assertTrue(scanner["enabled"])
+            self.assertEqual(scanner["changed_pixels_outside_scope"], 0)
+            self.assertEqual(scanner["optical_blur_radius_px"], 0.25)
+            self.assertGreater(len(report["target"]["lines"]), 1)
+            self.assertEqual("".join(report["target"]["lines"]), text)
+            font = ImageFont.truetype(str(FONT), 24)
+            self.assertTrue(
+                all(font.getlength(line) <= 50 for line in report["target"]["lines"])
+            )
+
+            config["output_png"] = str(no_scan_png)
+            config["output_jpg"] = str(no_scan_jpg)
+            config["scanner_effect"]["enabled"] = False
+            config.pop("report")
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            no_scan = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(no_scan.returncode, 0, no_scan.stderr)
+
+            scan_image = Image.open(half_png).convert("RGB")
+            no_scan_image = Image.open(no_scan_png).convert("RGB")
+            difference = ImageChops.difference(scan_image, no_scan_image)
+            self.assertIsNotNone(difference.getbbox())
+            scope = scanner["effect_scope"]
+            outside = difference.copy()
+            ImageDraw.Draw(outside).rectangle(
+                (scope[0], scope[1], scope[2] - 1, scope[3] - 1), fill="black"
+            )
+            self.assertIsNone(outside.getbbox())
+
+            config["output_png"] = str(regular_png)
+            config["output_jpg"] = str(regular_jpg)
+            config["target"]["weight_offset_px"] = 0
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            regular = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(config_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(regular.returncode, 0, regular.stderr)
+
+            half_image = Image.open(no_scan_png).convert("L")
+            regular_image = Image.open(regular_png).convert("L")
+            half_ink = sum(255 - value for value in half_image.get_flattened_data())
+            regular_ink = sum(255 - value for value in regular_image.get_flattened_data())
+            self.assertGreater(half_ink, regular_ink)
+
+
+if __name__ == "__main__":
+    unittest.main()
