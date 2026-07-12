@@ -9,22 +9,38 @@ description: Use when replacing text inside scanned table, invoice, receipt, pur
 
 Edit scanned table text deterministically. Generate only the requested replacement text, then locally match its ink to the surrounding scanner texture; preserve titles, neighboring values, table lines, and lower document content from source pixels.
 
+## Environment Preflight
+
+Run this before inspecting or editing the source image:
+
+```bash
+python3 scripts/check_requirements.py --json
+```
+
+- Stop when `ready` is `false`; explain each reported problem before continuing.
+- If Pillow is missing, ask for approval before installing it. Prefer a virtual environment, then run `python3 -m pip install -r requirements.txt` only after approval.
+- If Python is missing or unsupported, provide installation guidance instead of installing it silently.
+- Never bundle, download, or redistribute `SIMSUN.TTC`. Ask the user for a legally obtained font path when SimSun is unavailable.
+- A reported Song-style fallback may have different metrics. Use it only after the user confirms that difference is acceptable, then verify it with `python3 scripts/check_requirements.py --font /absolute/path/font.ttc --json`.
+- Copy the successful `font.path` value into `target.font_path` in the edit configuration.
+
 ## Workflow
 
-1. Inspect the source with `view_image` at original detail. Locate the row interior, old lower border, target cell, other content cells, and vertical dividers.
-2. Measure the source font from glyph height and a known line width. Prefer the installed SimSun file (`SIMSUN.TTC`) when the user requests 宋体.
-3. Set the new row height from the replacement line count. Keep the original canvas size only when the bottom band is blank; otherwise use `canvas_mode: "extend"`.
-4. Create a JSON config from `scripts/example-config.json`. Coordinates use Pillow boxes: `[left, top, right_exclusive, bottom_exclusive]`. Supply complete `target.text`; let the script wrap it to the target cell width.
-5. Run:
+1. Complete the environment preflight and resolve every reported requirement with the consent rules above.
+2. Inspect the source with `view_image` at original detail. Locate the row interior, old lower border, target cell, other content cells, and vertical dividers.
+3. Measure the source font from glyph height and a known line width. Prefer the verified SimSun file when the user requests 宋体.
+4. Set the new row height from the replacement line count. Keep the original canvas size only when the bottom band is blank; otherwise use `canvas_mode: "extend"`.
+5. Create a JSON config from `scripts/example-config.json`. Coordinates use Pillow boxes: `[left, top, right_exclusive, bottom_exclusive]`. Supply complete `target.text`; let the script wrap it to the target cell width.
+6. Run:
 
    ```bash
    python3 scripts/edit_table_row.py --config /absolute/path/config.json
    ```
 
    Use the bundled workspace Python when system Python lacks Pillow.
-6. Apply the scanner effect only to generated text ink and its 2 px optical edge scope. Never apply it to the whole image or whole cell.
-7. Inspect the generated preview at 2x or original detail. Check text weight, line wrapping, scan integration, borders, screenshot seams, and visual centering.
-8. Treat PNG as the lossless master. Deliver the high-quality JPG for convenience and keep the original untouched.
+7. Apply the scanner effect only to generated text ink and its 2 px optical edge scope. Never apply it to the whole image or whole cell.
+8. Inspect the generated preview at 2x or original detail. Check text weight, line wrapping, scan integration, borders, screenshot seams, and visual centering.
+9. Treat PNG as the lossless master. Deliver the high-quality JPG for convenience and keep the original untouched.
 
 ## Required Constraints
 
