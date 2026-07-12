@@ -131,21 +131,32 @@ def build_report(explicit_font=None):
         requested = Path(requested)
         font_source = "explicit"
 
-    if image_font is None:
-        font_source = None
-
-    if image_font is not None and requested is not None:
-        family, error = validate_font(requested.expanduser(), image_font)
-        if error:
-            messages.append(error)
+    existing_simsun = [path for path in simsun_candidates() if path.is_file()]
+    if requested is not None:
+        requested = requested.expanduser()
+        if not requested.is_file():
+            messages.append(f"Font path does not exist: {requested}")
+            font_source = None
+        elif image_font is None:
+            messages.append(
+                f"Font exists but cannot be validated until Pillow is available: {requested}"
+            )
             font_source = None
         else:
-            font_path = str(requested.expanduser().resolve())
-            font_family = family
+            family, error = validate_font(requested, image_font)
+            if error:
+                messages.append(error)
+                font_source = None
+            else:
+                font_path = str(requested.resolve())
+                font_family = family
+    elif image_font is None and existing_simsun:
+        messages.append(
+            "A SimSun candidate exists but cannot be validated until Pillow is "
+            f"available: {existing_simsun[0]}"
+        )
     elif image_font is not None:
-        for candidate in simsun_candidates():
-            if not candidate.is_file():
-                continue
+        for candidate in existing_simsun:
             family, error = validate_font(candidate, image_font)
             if error is None:
                 font_path = str(candidate.resolve())
@@ -156,7 +167,7 @@ def build_report(explicit_font=None):
     available_fallbacks = [
         str(path.resolve()) for path in fallback_candidates() if path.is_file()
     ]
-    if font_path is None and requested is None:
+    if font_path is None and requested is None and not existing_simsun:
         messages.append(
             "SimSun was not found. Ask the user for a legally obtained font path; "
             "do not download or redistribute SIMSUN.TTC."
@@ -201,7 +212,13 @@ def print_human(report):
         f"({'ok' if report['python']['ok'] else 'unsupported'})"
     )
     pillow = report["pillow"]
-    print(f"Pillow: {pillow['version'] if pillow['ok'] else 'missing'}")
+    if pillow["ok"]:
+        pillow_status = pillow["version"]
+    elif pillow["version"]:
+        pillow_status = f"{pillow['version']} (unsupported)"
+    else:
+        pillow_status = "missing"
+    print(f"Pillow: {pillow_status}")
     font = report["font"]
     print(f"Font: {font['path'] if font['ok'] else 'missing'}")
     for message in report["messages"]:
