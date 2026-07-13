@@ -44,6 +44,14 @@ class StampInclusiveRowTest(unittest.TestCase):
                 "output_jpg": str(output_jpg),
                 "preview": str(preview_path),
                 "report": str(report_path),
+                "source_match": {
+                    "status": "verified",
+                    "original_text": "OLD",
+                    "matched_text": "OLD",
+                    "match_count": 1,
+                    "box": [76, 56, 142, 86],
+                    "method": "full_image_scan_and_visual_confirmation",
+                },
                 "row": {"top": 50, "lower_start": 90, "expand_by": 30},
                 "target": {
                     "box": [70, 50, 150, 90],

@@ -1,4 +1,4 @@
 interface:
   display_name: "表格图片文字替换"
-  short_description: "替换扫描表格文字，并保留倾斜角度、表格线和交叉印章"
-  default_prompt: "使用 $editing-table-image-text 精确替换这张表格图片中的指定文字。"
+  short_description: "全文唯一定位原文字后，保留倾斜角度、表格线和交叉印章完成替换"
+  default_prompt: "使用 $editing-table-image-text 先扫描全文并唯一定位原文字，再精确执行替换。"

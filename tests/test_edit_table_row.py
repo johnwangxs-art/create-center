@@ -15,6 +15,39 @@ FONT = Path("/System/Library/Fonts/Supplemental/Arial.ttf")
 
 
 class EditTableRowTest(unittest.TestCase):
+    def test_requires_verified_unique_full_image_source_match(self):
+        spec = importlib.util.spec_from_file_location("edit_table_row", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        valid = {
+            "status": "verified",
+            "original_text": "OLD TEXT",
+            "matched_text": "OLD TEXT",
+            "match_count": 1,
+            "box": [12, 14, 90, 28],
+            "method": "full_image_scan_and_visual_confirmation",
+        }
+
+        report = module.validate_source_match(
+            {"source_match": valid, "target": {"box": [10, 10, 100, 30]}},
+            (120, 140),
+        )
+
+        self.assertEqual(report["match_count"], 1)
+        for change in (
+            {"status": "unverified"},
+            {"match_count": 0},
+            {"match_count": 2},
+            {"matched_text": "DIFFERENT"},
+        ):
+            invalid = dict(valid)
+            invalid.update(change)
+            with self.assertRaises(ValueError):
+                module.validate_source_match(
+                    {"source_match": invalid, "target": {"box": [10, 10, 100, 30]}},
+                    (120, 140),
+                )
+
     def test_auto_wrap_keeps_project_code_tail_together_when_it_fits(self):
         spec = importlib.util.spec_from_file_location("edit_table_row", SCRIPT)
         module = importlib.util.module_from_spec(spec)
@@ -61,6 +94,14 @@ class EditTableRowTest(unittest.TestCase):
                 "output_png": str(output_png),
                 "output_jpg": str(output_jpg),
                 "preview": str(preview),
+                "source_match": {
+                    "status": "verified",
+                    "original_text": "OLD",
+                    "matched_text": "OLD",
+                    "match_count": 1,
+                    "box": [67, 65, 112, 76],
+                    "method": "full_image_scan_and_visual_confirmation",
+                },
                 "row": {
                     "top": 52,
                     "lower_start": 90,
@@ -178,6 +219,14 @@ class EditTableRowTest(unittest.TestCase):
                 "output_png": str(half_png),
                 "output_jpg": str(half_jpg),
                 "report": str(half_report),
+                "source_match": {
+                    "status": "verified",
+                    "original_text": text,
+                    "matched_text": text,
+                    "match_count": 1,
+                    "box": [14, 14, 100, 29],
+                    "method": "full_image_scan_and_visual_confirmation",
+                },
                 "row": {
                     "top": 12,
                     "lower_start": 30,

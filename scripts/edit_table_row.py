@@ -25,6 +25,54 @@ def require(config, key):
     return config[key]
 
 
+def validate_source_match(config, image_size):
+    """Fail closed unless the requested old text was uniquely located first."""
+    match = require(config, "source_match")
+    if match.get("status") != "verified":
+        raise ValueError("source_match.status must be 'verified' before editing")
+    original_text = match.get("original_text")
+    matched_text = match.get("matched_text")
+    if not isinstance(original_text, str) or not original_text:
+        raise ValueError("source_match.original_text must be a non-empty string")
+    if matched_text != original_text:
+        raise ValueError("source_match.matched_text must exactly equal original_text")
+    if match.get("match_count") != 1:
+        raise ValueError("Full-image scan must find exactly one source-text match")
+    if match.get("method") != "full_image_scan_and_visual_confirmation":
+        raise ValueError(
+            "source_match.method must confirm a full-image scan and visual check"
+        )
+
+    box = match.get("box")
+    if not isinstance(box, list) or len(box) != 4 or not all(
+        isinstance(value, int) for value in box
+    ):
+        raise ValueError("source_match.box must contain four integer coordinates")
+    left, top, right, bottom = box
+    width, height = image_size
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+        raise ValueError("source_match.box lies outside the source image")
+
+    target_left, target_top, target_right, target_bottom = require(
+        require(config, "target"), "box"
+    )
+    if not (
+        target_left <= left
+        and top >= target_top
+        and right <= target_right
+        and bottom <= target_bottom
+    ):
+        raise ValueError("source_match.box must be contained by target.box")
+    return {
+        "status": "verified",
+        "original_text": original_text,
+        "matched_text": matched_text,
+        "match_count": 1,
+        "box": box,
+        "method": match["method"],
+    }
+
+
 def parse_color(value):
     if not isinstance(value, str) or len(value) != 7 or not value.startswith("#"):
         raise ValueError("target.color must use #RRGGBB")
@@ -307,6 +355,7 @@ def main():
     args = parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     source = Image.open(require(config, "input")).convert("RGB")
+    source_match = validate_source_match(config, source.size)
     row = require(config, "row")
     row_top = int(require(row, "top"))
     lower_start = int(require(row, "lower_start"))
@@ -378,6 +427,7 @@ def main():
             "input_size": list(source.size),
             "output_size": list(result.size),
             "row": row,
+            "source_match": source_match,
             "source_row_height": source_height,
             "output_row_height": new_height,
             "preserved": preserved,

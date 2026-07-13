@@ -236,6 +236,7 @@ def main():
     config = json.loads(args.config.read_text(encoding="utf-8"))
     base = load_base_module()
     source_image = Image.open(require(config, "input")).convert("RGB")
+    source_match = base.validate_source_match(config, source_image.size)
     source = np.asarray(source_image).copy()
     row = require(config, "row")
     row_top = int(require(row, "top"))
@@ -425,6 +426,7 @@ def main():
             "expand_by": expand_by,
             "new_lower_start": new_lower_start,
         },
+        "source_match": source_match,
         "skew": {
             "line_angles_degrees": [round(item[0], 5) for item in line_results],
             "line_inlier_counts": [item[1] for item in line_results],
