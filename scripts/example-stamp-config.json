@@ -1,0 +1,66 @@
+{
+  "input": "/absolute/path/source.jpg",
+  "output_png": "/absolute/path/source-edited.png",
+  "output_jpg": "/absolute/path/source-edited.jpg",
+  "preview": "/absolute/path/source-edited-preview.png",
+  "report": "/absolute/path/source-edited-validation.json",
+  "row": {
+    "top": 555,
+    "lower_start": 635,
+    "expand_by": 56
+  },
+  "target": {
+    "box": [502, 555, 835, 635],
+    "text_x": 508,
+    "text": "示例单位数据平台建设项目/PROJECT000001/张三",
+    "old_text_box": [506, 563, 831, 633],
+    "font_path": "/absolute/path/SIMSUN.TTC",
+    "font_size": 24,
+    "line_advance": 24,
+    "color": "#000000",
+    "weight_offset_px": 0.5
+  },
+  "preserve_boxes": [
+    [277, 563, 497, 631],
+    [840, 563, 1054, 631],
+    [1062, 563, 1380, 631]
+  ],
+  "cells": [
+    [272, 500],
+    [500, 835],
+    [835, 1058],
+    [1058, 1386]
+  ],
+  "line_strips": [
+    [270, 276],
+    [497, 503],
+    [832, 838],
+    [1055, 1061],
+    [1383, 1389]
+  ],
+  "stamp_region": {
+    "box": [900, 600, 1280, 980],
+    "required": true,
+    "min_red": 105,
+    "red_dominance": 24,
+    "max_green": 205
+  },
+  "skew": {
+    "line_centers": [555, 635],
+    "search_radius": 6
+  },
+  "scanner_effect": {
+    "enabled": true,
+    "edge_padding_px": 2,
+    "optical_blur_radius_px": 0.25,
+    "base_ink_opacity": 0.95,
+    "low_frequency_variation": 0.018,
+    "vertical_banding": 0.006,
+    "horizontal_scan_variation": 0.004,
+    "fine_grain": 0.004,
+    "dropout_probability": 0.0012,
+    "core_boost_probability": 0.28,
+    "seed": 123456
+  },
+  "jpeg_quality": 98
+}

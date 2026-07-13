@@ -51,6 +51,7 @@ class CheckRequirementsTest(unittest.TestCase):
         self.assertTrue(report["python"]["ok"])
         self.assertTrue(report["pillow"]["ok"])
         self.assertEqual(report["pillow"]["minimum"], "12.0")
+        self.assertTrue(report["numpy"]["ok"])
         self.assertEqual(report["font"]["path"], str(font.resolve()))
         self.assertEqual(report["font"]["source"], "explicit")
         self.assertTrue(report["font"]["family"])
@@ -88,6 +89,20 @@ class CheckRequirementsTest(unittest.TestCase):
             any("SimSun was not found" in message for message in report["messages"])
         )
 
+    def test_missing_numpy_blocks_stamp_inclusive_workflow(self):
+        font = find_test_font()
+        if font is None:
+            self.skipTest("No platform test font is available")
+
+        with mock.patch.object(CHECKER, "load_numpy", return_value=None):
+            report = CHECKER.build_report(font)
+
+        self.assertFalse(report["ready"])
+        self.assertFalse(report["numpy"]["ok"])
+        self.assertTrue(
+            any("NumPy is missing" in message for message in report["messages"])
+        )
+
     def test_discovered_font_without_pillow_is_not_reported_missing(self):
         font = find_test_font()
         if font is None:
@@ -109,6 +124,7 @@ class CheckRequirementsTest(unittest.TestCase):
             "ready": False,
             "python": {"ok": True, "version": "3.12.0"},
             "pillow": {"ok": False, "version": "11.2.0"},
+            "numpy": {"ok": True, "version": "2.0.0"},
             "font": {"ok": False, "path": None},
             "messages": ["Pillow 12.0 or newer is required."],
         }

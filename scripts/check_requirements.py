@@ -12,11 +12,12 @@ from pathlib import Path
 
 MINIMUM_PYTHON = (3, 9)
 MINIMUM_PILLOW = (12, 0)
+MINIMUM_NUMPY = (1, 24)
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Check Python, Pillow, and Song-style font availability."
+        description="Check Python, Pillow, NumPy, and Song-style font availability."
     )
     parser.add_argument(
         "--font",
@@ -79,6 +80,13 @@ def load_pillow():
     return pillow, image_font
 
 
+def load_numpy():
+    try:
+        return importlib.import_module("numpy")
+    except (ImportError, ModuleNotFoundError):
+        return None
+
+
 def version_tuple(value):
     numbers = [int(part) for part in re.findall(r"\d+", value or "")[:3]]
     return tuple(numbers + [0] * (3 - len(numbers)))
@@ -117,6 +125,21 @@ def build_report(explicit_font=None):
     elif not pillow_ok:
         messages.append(
             f"Pillow 12.0 or newer is required; found {pillow_version}. "
+            "Ask for approval before upgrading with requirements.txt."
+        )
+
+    numpy = load_numpy()
+    numpy_installed = numpy is not None
+    numpy_version = getattr(numpy, "__version__", None) if numpy_installed else None
+    numpy_ok = numpy_installed and version_tuple(numpy_version) >= MINIMUM_NUMPY
+    if not numpy_installed:
+        messages.append(
+            "NumPy is missing. Ask for approval before running: "
+            "python3 -m pip install -r requirements.txt"
+        )
+    elif not numpy_ok:
+        messages.append(
+            f"NumPy 1.24 or newer is required; found {numpy_version}. "
             "Ask for approval before upgrading with requirements.txt."
         )
 
@@ -180,7 +203,7 @@ def build_report(explicit_font=None):
 
     font_ok = font_path is not None
     report = {
-        "ready": python_ok and pillow_ok and font_ok,
+        "ready": python_ok and pillow_ok and numpy_ok and font_ok,
         "python": {
             "ok": python_ok,
             "version": python_version,
@@ -190,6 +213,12 @@ def build_report(explicit_font=None):
             "ok": pillow_ok,
             "version": pillow_version,
             "minimum": "12.0",
+            "install_command": "python3 -m pip install -r requirements.txt",
+        },
+        "numpy": {
+            "ok": numpy_ok,
+            "version": numpy_version,
+            "minimum": "1.24",
             "install_command": "python3 -m pip install -r requirements.txt",
         },
         "font": {
@@ -219,6 +248,14 @@ def print_human(report):
     else:
         pillow_status = "missing"
     print(f"Pillow: {pillow_status}")
+    numpy = report["numpy"]
+    if numpy["ok"]:
+        numpy_status = numpy["version"]
+    elif numpy["version"]:
+        numpy_status = f"{numpy['version']} (unsupported)"
+    else:
+        numpy_status = "missing"
+    print(f"NumPy: {numpy_status}")
     font = report["font"]
     print(f"Font: {font['path'] if font['ok'] else 'missing'}")
     for message in report["messages"]:
