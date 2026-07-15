@@ -163,7 +163,7 @@ def paste_centered_source_text(result, source_image, box, row_center):
     ink_box = (int(xs.min()), int(ys.min()), int(xs.max() + 1), int(ys.max() + 1))
     ink_center = (ink_box[1] + ink_box[3] - 1) / 2
     destination_y = round(row_center - ink_center)
-    alpha = Image.fromarray(np.where((gray < 240) & neutral, 255, 0).astype(np.uint8), "L")
+    alpha = Image.fromarray(np.where((gray < 240) & neutral, 255, 0).astype(np.uint8))
     result.paste(patch, (left, destination_y), alpha)
     return {
         "source_box": list(box),
@@ -303,7 +303,7 @@ def main():
             expand_by,
         )
 
-    result_image = Image.fromarray(result, "RGB")
+    result_image = Image.fromarray(result)
     row_center = (row_top + new_lower_start) / 2
     preserved = [
         paste_centered_source_text(result_image, source_image, box, row_center)
@@ -313,12 +313,12 @@ def main():
     result = np.asarray(result_image).copy()
     for left, right in require(config, "line_strips"):
         strip = source[row_top:move_start, left:right]
-        extended = Image.fromarray(strip, "RGB").resize(
+        extended = Image.fromarray(strip).resize(
             (right - left, move_destination - row_top), Image.Resampling.NEAREST
         )
         result[row_top:move_destination, left:right] = np.asarray(extended)
 
-    result_image = Image.fromarray(result, "RGB")
+    result_image = Image.fromarray(result)
     target_report = render_target(result_image, target, angle, row_top, new_lower_start, base)
     scanner_report = base.apply_scanner_effect(
         result_image,

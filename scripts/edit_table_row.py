@@ -37,6 +37,14 @@ def require(config, key):
     return config[key]
 
 
+def flattened_pixels(image):
+    """Return flat pixels on Pillow 11.x and 12.x."""
+    modern = getattr(image, "get_flattened_data", None)
+    if modern is not None:
+        return list(modern())
+    return list(image.getdata())
+
+
 def validate_source_match(config, image_size):
     """Fail closed unless the requested old text was uniquely located first."""
     match = require(config, "source_match")
@@ -263,11 +271,11 @@ def apply_scanner_effect(
     )
     region = result.crop(scope)
     gray = ImageOps.grayscale(region)
-    original_ink = [255 - value for value in gray.get_flattened_data()]
+    original_ink = [255 - value for value in flattened_pixels(gray)]
 
     blur_radius = float(effect.get("optical_blur_radius_px", 0.25))
     mask_image = ImageOps.invert(gray).filter(ImageFilter.GaussianBlur(blur_radius))
-    mask_values = list(mask_image.get_flattened_data())
+    mask_values = flattened_pixels(mask_image)
     width, height = region.size
 
     seed = int(effect.get("seed", 123456))
@@ -283,7 +291,7 @@ def apply_scanner_effect(
     low_image = Image.new("L", (low_width, low_height))
     low_image.putdata(low_pixels)
     low_image = low_image.resize((width, height), Image.Resampling.BICUBIC)
-    low_values = list(low_image.get_flattened_data())
+    low_values = flattened_pixels(low_image)
     low_mean = sum(low_values) / len(low_values)
     low_variance = sum((value - low_mean) ** 2 for value in low_values) / len(low_values)
     low_std = max(low_variance**0.5, 1e-9)
@@ -296,7 +304,7 @@ def apply_scanner_effect(
     dropout_probability = float(effect.get("dropout_probability", 0.0012))
     core_boost_probability = float(effect.get("core_boost_probability", 0.28))
 
-    region_pixels = list(region.get_flattened_data())
+    region_pixels = flattened_pixels(region)
     output_pixels = []
     for index, (source_pixel, original_dark, mask_value, low_value) in enumerate(
         zip(region_pixels, original_ink, mask_values, low_values)
@@ -340,7 +348,7 @@ def apply_scanner_effect(
     result.paste(scanned_region, scope)
 
     output_gray = ImageOps.grayscale(scanned_region)
-    ink = [value for value in output_gray.get_flattened_data() if value < 220]
+    ink = [value for value in flattened_pixels(output_gray) if value < 220]
     core = [value for value in ink if value < 80]
     edge = [value for value in ink if value >= 80]
     return {
@@ -473,7 +481,7 @@ def main():
             lower_start,
         )
 
-    result = Image.fromarray(result_array, "RGB")
+    result = Image.fromarray(result_array)
     row_center = (row_top + new_lower_start) / 2
     preserved = [
         paste_centered_source_text(result, source, box, row_center)

@@ -108,7 +108,7 @@ def paste_centered_source_text(result, source_image, box, row_center):
     ink_box = (int(xs.min()), int(ys.min()), int(xs.max() + 1), int(ys.max() + 1))
     ink_center = (ink_box[1] + ink_box[3] - 1) / 2
     destination_y = round(row_center - ink_center)
-    alpha = Image.fromarray(np.where((gray < 240) & neutral, 255, 0).astype(np.uint8), "L")
+    alpha = Image.fromarray(np.where((gray < 240) & neutral, 255, 0).astype(np.uint8))
     result.paste(patch, (left, destination_y), alpha)
     return {
         "source_box": list(box),

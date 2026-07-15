@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 MINIMUM_PYTHON = (3, 9)
-MINIMUM_PILLOW = (12, 0)
+MINIMUM_PILLOW = (11, 0)
 MINIMUM_NUMPY = (1, 24)
 
 
@@ -124,7 +124,7 @@ def build_report(explicit_font=None):
         )
     elif not pillow_ok:
         messages.append(
-            f"Pillow 12.0 or newer is required; found {pillow_version}. "
+            f"Pillow 11.0 or newer is required; found {pillow_version}. "
             "Ask for approval before upgrading with requirements.txt."
         )
 
@@ -212,7 +212,7 @@ def build_report(explicit_font=None):
         "pillow": {
             "ok": pillow_ok,
             "version": pillow_version,
-            "minimum": "12.0",
+            "minimum": "11.0",
             "install_command": "python3 -m pip install -r requirements.txt",
         },
         "numpy": {
