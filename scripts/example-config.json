@@ -4,6 +4,8 @@
   "output_jpg": "/absolute/path/source-edited.jpg",
   "preview": "/absolute/path/source-edited-preview.png",
   "report": "/absolute/path/source-edited-validation.json",
+  "confirmation_manifest": "/absolute/path/job/confirmation-manifest.json",
+  "validated_job": "/absolute/path/job/validated-job.json",
   "source_match": {
     "status": "verified",
     "original_text": "示例旧项目名称/PROJECT000001/张三",
@@ -30,9 +32,9 @@
     "weight_offset_px": 0.5
   },
   "preserve_boxes": [
-    [277, 555, 500, 635],
-    [838, 555, 1056, 635],
-    [1059, 555, 1384, 635]
+    [277, 563, 497, 631],
+    [840, 563, 1054, 631],
+    [1062, 563, 1380, 631]
   ],
   "line_strips": [
     [272, 277],
@@ -41,6 +43,10 @@
     [1054, 1060],
     [1382, 1388]
   ],
+  "skew": {
+    "line_centers": [555, 635],
+    "search_radius": 6
+  },
   "background": [255, 255, 255],
   "ink_threshold": 100,
   "background_threshold": 240,

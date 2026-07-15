@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from tests.evidence_fixtures import attach_validated_job
+
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = SKILL_ROOT / "scripts" / "edit_stamp_inclusive_row.py"
@@ -72,6 +74,7 @@ class StampInclusiveRowTest(unittest.TestCase):
                 "scanner_effect": {"enabled": False},
                 "jpeg_quality": 98,
             }
+            attach_validated_job(config, tmp, "stamp-row")
             config_path.write_text(json.dumps(config), encoding="utf-8")
 
             completed = subprocess.run(
@@ -106,6 +109,8 @@ class StampInclusiveRowTest(unittest.TestCase):
             self.assertTrue(report["final_review"]["downstream_exact_translation"])
             self.assertTrue(report["final_review"]["complete_stamp_box_exact"])
             self.assertTrue(report["final_review"]["all_dividers_continuous"])
+            self.assertEqual(report["job_validation"]["status"], "validated")
+            self.assertEqual(len(report["job_validation"]["job_digest"]), 64)
             self.assertFalse(np.all(edited[80:110, 74:146] == 255))
             self.assertTrue(all(item["center_error_px"] <= 1 for item in report["preserved"]))
 

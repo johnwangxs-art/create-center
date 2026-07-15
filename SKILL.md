@@ -1,119 +1,156 @@
 ---
 name: editing-table-image-text
-description: Use when replacing exactly located text inside scanned table, invoice, receipt, purchase-order, voucher, or document images while expanding a row and preserving all non-target image pixels.
+description: Use when replacing exactly located text inside scanned tables, invoices, receipts, purchase orders, vouchers, or document images while preserving non-target pixels.
 ---
 
 # Editing Table Image Text
 
-## Overview
+## Safety Rule
 
-Edit scanned table text deterministically. Generate only the requested replacement text, then locally match its ink to the surrounding scanner texture; preserve titles, neighboring values, table lines, and lower document content from source pixels.
+Treat every model-produced coordinate and JSON field as untrusted input. API models may propose coordinates but cannot self-confirm a source match.
 
-## Priority 1: Locate the Exact Source Text
+Never edit from a legacy config or from a handwritten `status: "verified"`. An Unvalidated legacy config must be rejected before any output file is opened.
 
-This gate outranks every other editing step. Before measuring, masking, moving pixels, or rendering text:
+The fixed command order is:
 
-1. Scan the entire image at original detail, not only the expected table row or a guessed crop.
-2. Search for the complete user-supplied original text with exact characters, punctuation, spaces, project codes, and names. OCR may propose candidates, but visually confirm the final match against source pixels.
-3. Require exactly one match. If the scan finds zero matches, multiple matches, an incomplete match, or uncertain characters, stop and ask the user to confirm the text or location. Never guess a cell or generate replacement text at an unverified position.
-4. Record the verified text bounds as a tight text-only `source_match.box`. It must exclude table borders, neighboring cells, and unrelated content.
-5. Add `source_match` to the configuration with `status: "verified"`, identical `original_text` and `matched_text`, `match_count: 1`, and `method: "full_image_scan_and_visual_confirmation"`. Both editing scripts reject the job when this gate is missing or invalid.
+`check_requirements.py → prepare_job.py → confirm_job.py → validate_job.py → edit_table_row.py or edit_stamp_inclusive_row.py → final report check`
 
-## Environment Preflight
+Do not skip or reorder these commands.
 
-Run this immediately after the Priority 1 full-image match and before editing the source image:
+## 1. Preflight
+
+Run with the available Python environment:
 
 ```bash
 python3 scripts/check_requirements.py --json
 ```
 
-- Stop when `ready` is `false`; explain each reported problem before continuing.
-- If Pillow or NumPy is missing, ask for approval before installing it. Prefer a virtual environment, then run `python3 -m pip install -r requirements.txt` only after approval.
-- If Python is missing or unsupported, provide installation guidance instead of installing it silently.
-- Never bundle, download, or redistribute `SIMSUN.TTC`. Ask the user for a legally obtained font path when SimSun is unavailable.
-- A reported Song-style fallback may have different metrics. Use it only after the user confirms that difference is acceptable, then verify it with `python3 scripts/check_requirements.py --font /absolute/path/font.ttc --json`.
-- Copy the successful `font.path` value into `target.font_path` in the edit configuration.
+STOP when `ready` is not `true`. Do not install dependencies without user approval. Use a legally obtained SimSun path; never bundle or download `SIMSUN.TTC`.
 
-## Workflow
+## 2. Generate Source-Match Evidence
 
-1. Complete Priority 1: scan the full image, uniquely match the complete original text, visually confirm it, and record `source_match` before any edit operation.
-2. Complete the environment preflight and resolve every reported requirement with the consent rules above.
-3. Inspect the verified target area with `view_image` at original detail. Locate the row interior, old lower border, target cell, other content cells, vertical dividers, and any stamp crossing the edited row.
-4. Measure the table skew from at least two long horizontal borders and record the median angle. Render all generated text with that angle; do not deskew or rotate the source image.
-5. Detect colored stamp pixels inside a conservative `stamp_region.box`. If the stamp crosses the row's lower border, use the stamp-inclusive route; otherwise use the standard route.
-6. Measure the source font from glyph height and a known line width. Prefer the verified SimSun file when the user requests 宋体.
-7. Set the new row height from the replacement line count. Keep the original canvas size only when the bottom band is blank; otherwise extend it.
-8. Create a JSON config. Coordinates use Pillow boxes: `[left, top, right_exclusive, bottom_exclusive]`. Supply complete `target.text`; let the script wrap it to the target cell width.
-9. Run the matching route:
+Scan the full image at original resolution. Propose exactly one tight text-only box in Pillow form `[left, top, right_exclusive, bottom_exclusive]`. Exclude borders and neighboring content.
 
-   ```bash
-   # No stamp crosses the expanded border
-   python3 scripts/edit_table_row.py --config /absolute/path/config.json
+```bash
+python3 scripts/prepare_job.py \
+  --input /absolute/source.jpg \
+  --original-text '完整原文字，包括标点和空格' \
+  --box LEFT TOP RIGHT BOTTOM \
+  --output-dir /absolute/job/evidence
+```
 
-   # A stamp crosses the expanded border
-   python3 scripts/edit_stamp_inclusive_row.py --config /absolute/path/stamp-config.json
-   ```
+The command creates a coordinate overlay, context preview, 4× crop, source hash, crop hash, and `evidence-manifest.json`. It never edits the image.
 
-   Start from `scripts/example-config.json` for the standard route or `scripts/example-stamp-config.json` for the stamp-inclusive route. Use the bundled workspace Python when system Python lacks dependencies.
-10. Apply the scanner effect only to generated text ink and its 2 px optical edge scope. Never apply it to the whole image or whole cell.
-11. Inspect the generated preview at 2x or original detail. Check text angle, weight, line wrapping, scan integration, stamp integrity, borders, seams, and visual centering.
-12. Treat PNG as the lossless master. Deliver the high-quality JPG for convenience and keep the original untouched.
+STOP when the crop is incomplete, ambiguous, touches a table line, shows different text, or the tools cannot return the evidence images for visual inspection. Leave status as `needs_confirmation`.
 
-## Required Constraints
+## 3. Confirm the Complete Text
 
-- Do not edit unless `source_match` proves one exact, visually confirmed full-image match and its box is contained by `target.box`.
-- Set replacement color to `#000000`.
-- Use `font_size: 24`, `line_advance: 24`, and `weight_offset_px: 0.5` unless the source measurement requires a different value.
-- Render fractional weight at 4x resolution and downsample with LANCZOS; avoid a full 1 px outline because it closes glyph counters.
-- Supply complete `target.text`. Derive wrapping width from `target.box`, `text_x`, and a 4 px right safety inset. Verify `"".join(rendered_lines)` equals the requested text exactly.
-- Keep a trailing `/project-code/name` segment intact when it fits within the cell width; split it only when the segment itself is too wide.
-- Put every non-target content cell in `preserve_boxes`. The script extracts original ink pixels, removes screenshot white, and centers the actual ink bounds vertically.
-- Exclude horizontal and vertical borders from `preserve_boxes`.
-- Put a 4-6 px source strip around every divider in `line_strips`; the script extends those original pixels instead of drawing synthetic lines.
-- Never place a solid white rectangle across a cell. Clear only detected old-text ink and fill inserted row bands with sampled neutral scan texture that stops at table borders.
-- When a stamp crosses the expanded border, detect its complete pixel bounds and set `move_start` from the detected stamp top. Move the entire source block from that line downward by exactly `expand_by`; never split, redraw, inpaint, sharpen, or OCR-reconstruct the stamp.
-- In the stamp-inclusive config, include `target.old_text_box`, every row cell in `cells`, a conservative `stamp_region.box`, and at least two border centers in `skew.line_centers`.
-- Crop preserved titles to their text line height only. Center detected title ink vertically, not the crop rectangle or the whole cell.
-- Never regenerate, OCR-retype, sharpen, denoise, or inpaint non-target content.
-- Enable `scanner_effect` with the approved defaults: blur `0.25`, ink opacity `0.95`, low-frequency variation `0.018`, vertical banding `0.006`, horizontal variation `0.004`, fine grain `0.004`, and dropout probability `0.0012`.
-- Restrict scanner processing to the reported generated-text bounding box plus `edge_padding_px: 2`. Require `changed_pixels_outside_scope: 0`.
-- Never overwrite the source unless the user explicitly requests it.
+Preferred cross-platform route: provide full-image OCR observations using `scripts/example-ocr.json`.
 
-## Verification
+```bash
+python3 scripts/confirm_job.py \
+  --evidence-manifest /absolute/job/evidence/evidence-manifest.json \
+  --ocr-json /absolute/job/ocr.json \
+  --output /absolute/job/confirmation-manifest.json
+```
 
-Verify all of the following before reporting completion:
+Automatic confirmation requires exactly one complete match. Do not remove spaces, punctuation, project-code characters, or names. Partial OCR, corrected OCR, zero matches, and multiple matches remain `needs_confirmation` or are rejected.
 
-- The report records one verified exact source-text match, and its bounding box is the location actually edited.
-- Pixels above the row are unchanged in PNG.
-- Content below the row is an exact `(0, expand_by)` translation.
-- The reported skew angle is measured from source borders and equals the angle used for generated text.
-- When present, every detected stamp pixel exactly matches its translated source pixel and the moved block includes the complete stamp.
-- Preserved title ink centers are within 1 px of the expanded row center.
-- Dividers are continuous across the expanded row.
-- No broad white fill crosses a table divider, and no old-text fragment remains duplicated after the move.
-- Replacement core pixels include RGB `(0, 0, 0)` and do not touch cell borders.
-- Scanner-effect scope contains the generated text only; all pixels outside that scope remain unchanged.
-- Scannerized ink mean and core/edge percentages are recorded in the validation report.
-- JPG and PNG dimensions match the selected canvas mode.
+When OCR is unavailable, only a confirmation identifier supplied by the user or external host may be used:
 
-Run the bundled regression test after changing the script:
+```bash
+python3 scripts/confirm_job.py \
+  --evidence-manifest /absolute/job/evidence/evidence-manifest.json \
+  --external-confirmation-id USER_OR_HOST_SUPPLIED_ID \
+  --output /absolute/job/confirmation-manifest.json
+```
+
+The API model must not invent this identifier. STOP unless the resulting status is `confirmed`.
+
+## 4. Build the Edit Config
+
+Start from `scripts/example-config.json` or `scripts/example-stamp-config.json`.
+
+Required invariants:
+
+- `target.old_text_box` exactly equals `source_match.box`.
+- `original_text` exactly equals `matched_text`; `match_count` is `1`.
+- `source_match.box` lies inside the target cell and configured row.
+- `preserve_boxes` contain text ink only and exclude all borders.
+- `line_strips` contain 4–6 px source strips around every divider.
+- `skew.line_centers` contains at least two long horizontal borders.
+- `input` differs from every output path.
+- Replacement color is `#000000`.
+- Default typography is SimSun 24 px, line advance 24, weight offset 0.5 px.
+- Supply complete `target.text`; do not manually remove spaces to influence wrapping.
+
+If a colored stamp begins inside the target row and crosses its lower border, use the stamp-inclusive example and include the complete stamp region and every row cell.
+
+## 5. Validate Before Editing
+
+```bash
+python3 scripts/validate_job.py \
+  --config /absolute/job/config.json \
+  --confirmation-manifest /absolute/job/confirmation-manifest.json \
+  --output /absolute/job/validated-job.json
+```
+
+Set `config.validated_job` to that exact output path before running the command. The validated digest binds the source hash, crop hash, complete text, match box, row, target, and selected route.
+
+STOP on every validation error. Never edit by adding `status: "verified"` manually.
+
+## 6. Run the Selected Editor
+
+Without a crossing stamp:
+
+```bash
+python3 scripts/edit_table_row.py --config /absolute/job/config.json
+```
+
+With a crossing stamp:
+
+```bash
+python3 scripts/edit_stamp_inclusive_row.py --config /absolute/job/config.json
+```
+
+Both routes recheck the validated-job digest and source hash before opening output files.
+
+## 7. Required Pixel Behavior
+
+- Preserve pixels above the edited row exactly.
+- Translate downstream content by exactly `expand_by`.
+- Move a crossing stamp as one complete source-pixel block; never redraw or enhance it.
+- Fill inserted bands with sampled neutral scan texture; never use a solid white cell fill.
+- Clear only the confirmed old-text ink.
+- Restore dividers from source line strips.
+- Render new text at the detected median skew angle.
+- Keep a trailing `/project code/name` segment together when it fits, including internal spaces.
+- Apply scanner effects only to generated text plus a 2 px optical edge.
+- Never overwrite the source image.
+
+## 8. Final Gate
+
+Inspect the lossless PNG and local preview at original detail. Deliver files only when the report contains `final_review.passed == true`.
+
+Also require:
+
+- source and crop hashes still match;
+- old text has no visible residue or duplicate;
+- generated text is complete and clear of borders;
+- detected and rendered angles match;
+- downstream translation and stamp checks pass;
+- dividers are continuous;
+- `scanner_effect.protected_line_pixels_changed` is `0`;
+- preserved text centers are within 1 px;
+- scanner changes outside its reported scope are zero;
+- PNG and JPG dimensions match.
+
+If any check cannot be performed, STOP and report the unresolved state. The safe result is no edit, never a guessed edit.
+
+## Testing After Maintenance
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-## Common Mistakes
-
-- **Replacement appears in a random cell:** stop. Rescan the full image and require one exact `source_match`; never infer the location from table structure alone.
-- **OCR only finds part of the old text:** treat it as no match. Do not edit until the complete user-supplied string is visually confirmed.
-- **Text looks too heavy:** keep fractional horizontal `weight_offset_px: 0.5`; never substitute a full outline.
-- **Wrapping ignores the cell:** omit manual `lines` and stale `max_text_width`; let the script derive width from `target.box`.
-- **White screenshot seams:** paste only source pixels below `background_threshold`, never the whole crop rectangle.
-- **White fill covers a border:** use source-derived neutral scan texture only inside cell interiors, then restore each divider from its source strip.
-- **Stamp is clipped or faded:** switch to the stamp-inclusive route and move the complete downstream source block from the detected stamp top.
-- **Generated text ignores scan tilt:** verify `skew.line_centers`; use the median measured border angle for the text shear.
-- **Title still looks low:** center its detected ink bounds, not the screenshot box.
-- **Bottom content is cropped:** switch from `preserve` to `extend` canvas mode.
-- **Table line looks artificial:** widen and reposition its source `line_strips` sample.
-- **Scan effect changes other content:** stop; constrain it to `scanner_effect.effect_scope` derived from the generated text bbox.
-- **Generated text still looks too digital:** compare report ink metrics to neighboring scanned text before increasing noise globally.
+Run the full suite after every script or Skill change.

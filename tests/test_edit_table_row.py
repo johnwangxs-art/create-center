@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
+from tests.evidence_fixtures import attach_validated_job
+
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = SKILL_ROOT / "scripts" / "edit_table_row.py"
@@ -15,6 +18,79 @@ FONT = Path("/System/Library/Fonts/Supplemental/Arial.ttf")
 
 
 class EditTableRowTest(unittest.TestCase):
+    def run_textured_standard_job(self, tmp):
+        source_path = tmp / "textured-source.png"
+        output_png = tmp / "textured-edited.png"
+        report_path = tmp / "textured-report.json"
+        config_path = tmp / "textured-config.json"
+        source = Image.new("RGB", (200, 180), (246, 245, 244))
+        pixels = source.load()
+        for y in range(source.height):
+            for x in range(source.width):
+                value = (x * 13 + y * 7) % 6
+                pixels[x, y] = (246 + value, 245 + value, 244 + value)
+        draw = ImageDraw.Draw(source)
+        for x in (20, 60, 120, 160, 190):
+            draw.line((x, 50, x, 140), fill=(35, 35, 35), width=2)
+        draw.line((20, 50, 190, 52), fill=(35, 35, 35), width=2)
+        draw.line((20, 90, 190, 92), fill=(35, 35, 35), width=2)
+        draw.line((20, 130, 190, 132), fill=(35, 35, 35), width=2)
+        draw.rectangle((67, 62, 111, 74), fill=(18, 18, 18))
+        source.save(source_path)
+        config = {
+            "input": str(source_path),
+            "output_png": str(output_png),
+            "output_jpg": str(tmp / "textured-edited.jpg"),
+            "report": str(report_path),
+            "source_match": {
+                "status": "verified",
+                "original_text": "OLD",
+                "matched_text": "OLD",
+                "match_count": 1,
+                "box": [67, 62, 112, 75],
+                "method": "full_image_scan_and_visual_confirmation",
+            },
+            "row": {
+                "top": 50,
+                "lower_start": 90,
+                "expand_by": 30,
+                "canvas_mode": "extend",
+            },
+            "target": {
+                "box": [62, 52, 119, 89],
+                "old_text_box": [67, 62, 112, 75],
+                "text_x": 66,
+                "text": "NEW",
+                "font_path": str(FONT),
+                "font_size": 18,
+                "line_advance": 20,
+                "color": "#000000",
+                "weight_offset_px": 0.5,
+            },
+            "preserve_boxes": [],
+            "line_strips": [
+                [18, 23],
+                [58, 63],
+                [118, 123],
+                [158, 163],
+                [188, 193],
+            ],
+            "skew": {"line_centers": [51, 91], "search_radius": 4},
+            "scanner_effect": {"enabled": False},
+            "jpeg_quality": 98,
+        }
+        attach_validated_job(config, tmp, "textured-standard")
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPT), "--config", str(config_path)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return source, Image.open(output_png).convert("RGB"), json.loads(
+            report_path.read_text(encoding="utf-8")
+        )
+
     def test_requires_verified_unique_full_image_source_match(self):
         spec = importlib.util.spec_from_file_location("edit_table_row", SCRIPT)
         module = importlib.util.module_from_spec(spec)
@@ -58,6 +134,20 @@ class EditTableRowTest(unittest.TestCase):
         lines = module.wrap_text("ABCDEFGHIJKLMN" + tail, font, max_width)
         self.assertEqual("".join(lines), "ABCDEFGHIJKLMN" + tail)
         self.assertIn(tail, lines)
+
+    def test_auto_wrap_keeps_spaced_project_code_and_name_together(self):
+        spec = importlib.util.spec_from_file_location("edit_table_row", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        font = ImageFont.truetype(str(FONT), 24)
+        tail = "/24H I000739001 /王辰捷"
+        text = "海南省数据要素化与数据应用安全技术创新中心" + tail
+        max_width = int(font.getlength(tail)) + 2
+
+        lines = module.wrap_text(text, font, max_width)
+
+        self.assertEqual("".join(lines), text)
+        self.assertEqual(lines[-1], tail)
 
     def test_preserves_pixels_and_rebuilds_only_the_target_row(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,9 +209,9 @@ class EditTableRowTest(unittest.TestCase):
                     "weight_offset_px": 1,
                 },
                 "preserve_boxes": [
-                    [22, 52, 59, 90],
-                    [122, 52, 159, 90],
-                    [162, 52, 189, 90],
+                    [24, 52, 57, 90],
+                    [124, 52, 157, 90],
+                    [164, 52, 187, 90],
                 ],
                 "line_strips": [
                     [18, 23],
@@ -133,9 +223,11 @@ class EditTableRowTest(unittest.TestCase):
                 "background": [255, 255, 255],
                 "ink_threshold": 100,
                 "background_threshold": 240,
+                "skew": {"line_centers": [50, 90], "search_radius": 4},
                 "jpeg_quality": 98,
                 "scanner_effect": {"enabled": False},
             }
+            attach_validated_job(config, tmp, "preserve-row")
             config_path.write_text(json.dumps(config), encoding="utf-8")
 
             completed = subprocess.run(
@@ -164,7 +256,7 @@ class EditTableRowTest(unittest.TestCase):
 
             gray = edited.convert("L")
             row_center = (52 + 120) / 2
-            for x1, x2 in ((22, 59), (122, 159), (162, 189)):
+            for x1, x2 in ((24, 57), (124, 157), (164, 187)):
                 points = [
                     (x, y)
                     for y in range(52, 120)
@@ -230,7 +322,7 @@ class EditTableRowTest(unittest.TestCase):
                 "row": {
                     "top": 12,
                     "lower_start": 30,
-                    "expand_by": 80,
+                    "expand_by": 104,
                     "canvas_mode": "preserve",
                 },
                 "target": {
@@ -246,6 +338,7 @@ class EditTableRowTest(unittest.TestCase):
                 },
                 "preserve_boxes": [],
                 "line_strips": [[8, 13], [108, 113]],
+                "skew": {"line_centers": [10, 30], "search_radius": 4},
                 "background": [255, 255, 255],
                 "scanner_effect": {
                     "enabled": True,
@@ -260,6 +353,7 @@ class EditTableRowTest(unittest.TestCase):
                     "seed": 123456,
                 },
             }
+            attach_validated_job(config, tmp, "half-weight")
             config_path.write_text(json.dumps(config), encoding="utf-8")
             half = subprocess.run(
                 [sys.executable, str(SCRIPT), "--config", str(config_path)],
@@ -307,10 +401,17 @@ class EditTableRowTest(unittest.TestCase):
                 (scope[0], scope[1], scope[2] - 1, scope[3] - 1), fill="black"
             )
             self.assertIsNone(outside.getbbox())
+            for left, right in config["line_strips"]:
+                self.assertEqual(
+                    scan_image.crop((left, 12, right, 134)).tobytes(),
+                    no_scan_image.crop((left, 12, right, 134)).tobytes(),
+                    "scanner effect must not alter table-divider pixels",
+                )
 
             config["output_png"] = str(regular_png)
             config["output_jpg"] = str(regular_jpg)
             config["target"]["weight_offset_px"] = 0
+            attach_validated_job(config, tmp, "regular-weight")
             config_path.write_text(json.dumps(config), encoding="utf-8")
             regular = subprocess.run(
                 [sys.executable, str(SCRIPT), "--config", str(config_path)],
@@ -324,6 +425,56 @@ class EditTableRowTest(unittest.TestCase):
             half_ink = sum(255 - value for value in half_image.get_flattened_data())
             regular_ink = sum(255 - value for value in regular_image.get_flattened_data())
             self.assertGreater(half_ink, regular_ink)
+
+    def test_standard_route_uses_source_scan_texture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _source, edited, report = self.run_textured_standard_job(Path(tmp))
+            colors = set(edited.crop((70, 100, 115, 118)).get_flattened_data())
+            self.assertGreater(len(colors), 4)
+            self.assertTrue(report["background"]["source_scan_texture_only"])
+            self.assertFalse(report["background"]["whole_cell_white_fill"])
+
+    def test_scanner_effect_preserves_intersecting_table_line_pixels(self):
+        spec = importlib.util.spec_from_file_location("edit_table_row", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        image = Image.new("RGB", (120, 40), "white")
+        ImageDraw.Draw(image).rectangle((108, 0, 112, 39), fill=(23, 23, 23))
+        before = image.crop((108, 0, 113, 40)).tobytes()
+        module.apply_scanner_effect(
+            image,
+            {"destination": [100, 10], "text_bbox": [0, 0, 10, 10]},
+            {"box": [0, 0, 109, 30]},
+            0,
+            30,
+            {"enabled": True, "edge_padding_px": 2, "seed": 123456},
+            protected_x_strips=[[108, 113]],
+        )
+        self.assertEqual(before, image.crop((108, 0, 113, 40)).tobytes())
+
+    def test_standard_route_detects_and_renders_source_skew(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _source, _edited, report = self.run_textured_standard_job(Path(tmp))
+            self.assertGreater(abs(report["skew"]["target_angle_degrees"]), 0.01)
+            self.assertTrue(
+                math.isclose(
+                    report["skew"]["target_angle_degrees"],
+                    report["skew"]["rendered_angle_degrees"],
+                    abs_tol=1e-5,
+                )
+            )
+
+    def test_standard_route_reports_complete_final_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _source, _edited, report = self.run_textured_standard_job(Path(tmp))
+            self.assertTrue(report["final_review"]["passed"])
+            self.assertTrue(report["final_review"]["pixels_above_row_unchanged"])
+            self.assertTrue(report["final_review"]["downstream_exact_translation"])
+            self.assertTrue(report["final_review"]["all_dividers_continuous"])
+            self.assertTrue(report["final_review"]["rendered_angle_matches_detected"])
+            self.assertEqual(report["job_validation"]["status"], "validated")
+            self.assertEqual(len(report["job_validation"]["source_sha256"]), 64)
+            self.assertEqual(len(report["job_validation"]["crop_sha256"]), 64)
 
 
 if __name__ == "__main__":

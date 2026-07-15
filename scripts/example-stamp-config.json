@@ -4,6 +4,8 @@
   "output_jpg": "/absolute/path/source-edited.jpg",
   "preview": "/absolute/path/source-edited-preview.png",
   "report": "/absolute/path/source-edited-validation.json",
+  "confirmation_manifest": "/absolute/path/job/confirmation-manifest.json",
+  "validated_job": "/absolute/path/job/validated-job.json",
   "source_match": {
     "status": "verified",
     "original_text": "示例旧项目名称/PROJECT000001/张三",
