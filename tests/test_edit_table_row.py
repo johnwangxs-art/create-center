@@ -17,7 +17,23 @@ SCRIPT = SKILL_ROOT / "scripts" / "edit_table_row.py"
 FONT = Path("/System/Library/Fonts/Supplemental/Arial.ttf")
 
 
+def flattened_pixels(image):
+    modern = getattr(image, "get_flattened_data", None)
+    return modern() if modern is not None else image.getdata()
+
+
 class EditTableRowTest(unittest.TestCase):
+    def test_flattened_pixels_falls_back_to_getdata_for_pillow_11(self):
+        spec = importlib.util.spec_from_file_location("edit_table_row", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class Pillow11Image:
+            def getdata(self):
+                return [10, 20, 30]
+
+        self.assertEqual(module.flattened_pixels(Pillow11Image()), [10, 20, 30])
+
     def run_textured_standard_job(self, tmp):
         source_path = tmp / "textured-source.png"
         output_png = tmp / "textured-edited.png"
@@ -422,14 +438,14 @@ class EditTableRowTest(unittest.TestCase):
 
             half_image = Image.open(no_scan_png).convert("L")
             regular_image = Image.open(regular_png).convert("L")
-            half_ink = sum(255 - value for value in half_image.get_flattened_data())
-            regular_ink = sum(255 - value for value in regular_image.get_flattened_data())
+            half_ink = sum(255 - value for value in flattened_pixels(half_image))
+            regular_ink = sum(255 - value for value in flattened_pixels(regular_image))
             self.assertGreater(half_ink, regular_ink)
 
     def test_standard_route_uses_source_scan_texture(self):
         with tempfile.TemporaryDirectory() as tmp:
             _source, edited, report = self.run_textured_standard_job(Path(tmp))
-            colors = set(edited.crop((70, 100, 115, 118)).get_flattened_data())
+            colors = set(flattened_pixels(edited.crop((70, 100, 115, 118))))
             self.assertGreater(len(colors), 4)
             self.assertTrue(report["background"]["source_scan_texture_only"])
             self.assertFalse(report["background"]["whole_cell_white_fill"])

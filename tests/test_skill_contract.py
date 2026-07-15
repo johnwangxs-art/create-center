@@ -1,4 +1,5 @@
 import json
+import ast
 import unittest
 from pathlib import Path
 
@@ -7,6 +8,19 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 
 
 class SkillContractTest(unittest.TestCase):
+    def test_fromarray_calls_do_not_use_deprecated_mode_argument(self):
+        for path in (SKILL_ROOT / "scripts").glob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                    continue
+                if node.func.attr == "fromarray":
+                    self.assertEqual(
+                        len(node.args),
+                        1,
+                        f"{path.name}:{node.lineno} passes deprecated fromarray mode",
+                    )
+
     def test_skill_declares_fixed_command_order_and_stop_gates(self):
         text = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
         commands = [

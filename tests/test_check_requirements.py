@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
@@ -50,11 +51,28 @@ class CheckRequirementsTest(unittest.TestCase):
         self.assertTrue(report["ready"])
         self.assertTrue(report["python"]["ok"])
         self.assertTrue(report["pillow"]["ok"])
-        self.assertEqual(report["pillow"]["minimum"], "12.0")
+        self.assertEqual(report["pillow"]["minimum"], "11.0")
         self.assertTrue(report["numpy"]["ok"])
         self.assertEqual(report["font"]["path"], str(font.resolve()))
         self.assertEqual(report["font"]["source"], "explicit")
         self.assertTrue(report["font"]["family"])
+
+    def test_pillow_11_3_is_supported(self):
+        font = find_test_font()
+        if font is None:
+            self.skipTest("No platform test font is available")
+        _pillow, image_font = CHECKER.load_pillow()
+
+        with mock.patch.object(
+            CHECKER,
+            "load_pillow",
+            return_value=(SimpleNamespace(__version__="11.3.0"), image_font),
+        ):
+            report = CHECKER.build_report(font)
+
+        self.assertTrue(report["pillow"]["ok"])
+        self.assertEqual(report["pillow"]["minimum"], "11.0")
+        self.assertFalse(any("upgrading" in message for message in report["messages"]))
 
     def test_missing_explicit_font_fails_without_fallback(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -123,17 +141,17 @@ class CheckRequirementsTest(unittest.TestCase):
         report = {
             "ready": False,
             "python": {"ok": True, "version": "3.12.0"},
-            "pillow": {"ok": False, "version": "11.2.0"},
+            "pillow": {"ok": False, "version": "10.4.0"},
             "numpy": {"ok": True, "version": "2.0.0"},
             "font": {"ok": False, "path": None},
-            "messages": ["Pillow 12.0 or newer is required."],
+            "messages": ["Pillow 11.0 or newer is required."],
         }
         output = io.StringIO()
 
         with contextlib.redirect_stdout(output):
             CHECKER.print_human(report)
 
-        self.assertIn("Pillow: 11.2.0 (unsupported)", output.getvalue())
+        self.assertIn("Pillow: 10.4.0 (unsupported)", output.getvalue())
         self.assertNotIn("Pillow: missing", output.getvalue())
 
 
