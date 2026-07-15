@@ -1,0 +1,10 @@
+{
+  "provider": "external-ocr-name",
+  "observations": [
+    {
+      "text": "示例旧项目名称/PROJECT000001/张三",
+      "box": [506, 563, 831, 633],
+      "confidence": 0.99
+    }
+  ]
+}

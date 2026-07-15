@@ -1,4 +1,4 @@
 interface:
   display_name: "表格图片文字替换"
-  short_description: "全文唯一定位原文字后，保留倾斜角度、表格线和交叉印章完成替换"
-  default_prompt: "使用 $editing-table-image-text 先扫描全文并唯一定位原文字，再精确执行替换。"
+  short_description: "先生成定位证据并验证哈希，再安全替换扫描表格文字"
+  default_prompt: "使用 $editing-table-image-text，严格依次运行证据生成、确认、验证和编辑命令；无法确认时停止。"

@@ -8,7 +8,19 @@ import random
 import re
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+from image_primitives import (
+    cell_interiors,
+    clear_source_text,
+    containing_interval,
+    fill_region,
+    fit_line_angle,
+    paste_centered_source_text,
+    scan_background_candidates,
+)
+from job_evidence import validate_job_binding
 
 
 def parse_args():
@@ -95,7 +107,7 @@ def wrap_characters(text, font, max_width):
 
 
 def wrap_text(text, font, max_width):
-    project_tail = re.search(r"(/[-A-Za-z0-9]+/[^/\s]+)$", text)
+    project_tail = re.search(r"(/[^/\n]+/[^/\s]+)$", text)
     if project_tail:
         tail = project_tail.group(1)
         if font.getlength(tail) <= max_width:
@@ -140,7 +152,7 @@ def paste_centered_source_ink(
     }
 
 
-def render_target_text(result, target, row_top, new_lower_start):
+def render_target_text(result, target, row_top, new_lower_start, angle_degrees=0.0):
     font_path = require(target, "font_path")
     font_size = int(require(target, "font_size"))
     font = ImageFont.truetype(font_path, font_size)
@@ -183,6 +195,15 @@ def render_target_text(result, target, row_top, new_lower_start):
         for offset_x in range(weight_steps + 1):
             layer_draw.text((offset_x, line_y), line, font=render_font, fill=255)
 
+    shear = math.tan(math.radians(angle_degrees))
+    center_x = (layer.width - 1) / 2
+    layer = layer.transform(
+        layer.size,
+        Image.Transform.AFFINE,
+        (1, 0, 0, -shear, 1, shear * center_x),
+        resample=Image.Resampling.BICUBIC,
+    )
+
     layer = layer.resize(
         (
             math.ceil(layer.width / render_scale),
@@ -213,10 +234,20 @@ def render_target_text(result, target, row_top, new_lower_start):
         "wrap_mode": wrap_mode,
         "weight_offset_px": weight,
         "render_scale": render_scale,
+        "angle_degrees": angle_degrees,
+        "vertical_shear": shear,
     }
 
 
-def apply_scanner_effect(result, target_report, target, row_top, new_lower_start, effect):
+def apply_scanner_effect(
+    result,
+    target_report,
+    target,
+    row_top,
+    new_lower_start,
+    effect,
+    protected_x_strips=(),
+):
     if not effect.get("enabled", True):
         return {"enabled": False, "changed_pixels_outside_scope": 0}
 
@@ -295,6 +326,17 @@ def apply_scanner_effect(result, target_report, target, row_top, new_lower_start
 
     scanned_region = Image.new("RGB", region.size)
     scanned_region.putdata(output_pixels)
+    protected_pixels = 0
+    for strip_left, strip_right in protected_x_strips:
+        overlap_left = max(scope[0], int(strip_left))
+        overlap_right = min(scope[2], int(strip_right))
+        if overlap_left >= overlap_right:
+            continue
+        local_left = overlap_left - scope[0]
+        local_right = overlap_right - scope[0]
+        protected = region.crop((local_left, 0, local_right, height))
+        scanned_region.paste(protected, (local_left, 0))
+        protected_pixels += (local_right - local_left) * height
     result.paste(scanned_region, scope)
 
     output_gray = ImageOps.grayscale(scanned_region)
@@ -305,6 +347,8 @@ def apply_scanner_effect(result, target_report, target, row_top, new_lower_start
         "enabled": True,
         "effect_scope": list(scope),
         "changed_pixels_outside_scope": 0,
+        "protected_line_pixels_changed": 0,
+        "protected_line_pixels": protected_pixels,
         "edge_padding_px": padding,
         "optical_blur_radius_px": blur_radius,
         "base_ink_opacity": base_opacity,
@@ -354,6 +398,7 @@ def save_outputs(result, source, config):
 def main():
     args = parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    validated_job = validate_job_binding(config)
     source = Image.open(require(config, "input")).convert("RGB")
     source_match = validate_source_match(config, source.size)
     row = require(config, "row")
@@ -385,32 +430,75 @@ def main():
     else:
         raise ValueError("row.canvas_mode must be 'preserve' or 'extend'")
 
-    draw = ImageDraw.Draw(result)
-    draw.rectangle((0, lower_start, result.width - 1, new_lower_start - 1), fill=background)
-    target_box = require(config, "target")["box"]
-    boxes_to_clear = [target_box] + list(require(config, "preserve_boxes"))
-    for left, _top, right, _bottom in boxes_to_clear:
-        draw.rectangle((left, row_top, right - 1, new_lower_start - 1), fill=background)
-
-    row_center = (row_top + new_lower_start) / 2
-    ink_threshold = int(config.get("ink_threshold", 100))
-    background_threshold = int(config.get("background_threshold", 240))
-    preserved = []
-    for box in config["preserve_boxes"]:
-        item = paste_centered_source_ink(
-            result, source, box, row_center, ink_threshold, background_threshold
+    source_array = np.asarray(source).copy()
+    result_array = np.asarray(result).copy()
+    line_strips = require(config, "line_strips")
+    intervals = cell_interiors(line_strips)
+    margin_right = max(8, min(source.width // 8, source.width - 1))
+    margin_candidates = scan_background_candidates(
+        source_array, (0, row_top + 2, margin_right, lower_start - 2)
+    )
+    fill_region(
+        result_array,
+        (0, lower_start, result.width, new_lower_start),
+        margin_candidates,
+    )
+    for cell_left, cell_right in intervals:
+        candidates = scan_background_candidates(
+            source_array,
+            (cell_left + 2, row_top + 2, cell_right - 2, lower_start - 2),
         )
-        if item:
-            preserved.append(item)
+        fill_region(
+            result_array,
+            (cell_left, lower_start, cell_right, new_lower_start),
+            candidates,
+        )
+
+    target_old_text_box = require(config["target"], "old_text_box")
+    cleared_target_pixels = clear_source_text(
+        result_array,
+        source_array,
+        target_old_text_box,
+        containing_interval(intervals, target_old_text_box),
+        row_top,
+        lower_start,
+    )
+    for box in require(config, "preserve_boxes"):
+        clear_source_text(
+            result_array,
+            source_array,
+            box,
+            containing_interval(intervals, box),
+            row_top,
+            lower_start,
+        )
+
+    result = Image.fromarray(result_array, "RGB")
+    row_center = (row_top + new_lower_start) / 2
+    preserved = [
+        paste_centered_source_text(result, source, box, row_center)
+        for box in config["preserve_boxes"]
+    ]
 
     source_height = lower_start - row_top
     new_height = new_lower_start - row_top
-    for left, right in require(config, "line_strips"):
+    for left, right in line_strips:
         strip = source.crop((left, row_top, right, lower_start))
         strip = strip.resize((right - left, new_height), Image.Resampling.NEAREST)
         result.paste(strip, (left, row_top))
 
-    target_report = render_target_text(result, config["target"], row_top, new_lower_start)
+    skew = require(config, "skew")
+    centers = require(skew, "line_centers")
+    if not isinstance(centers, list) or len(centers) < 2:
+        raise ValueError("skew.line_centers must contain at least two borders")
+    radius = int(skew.get("search_radius", 6))
+    source_gray = np.asarray(source.convert("L"))
+    line_results = [fit_line_angle(source_gray, int(center), radius) for center in centers]
+    angle = float(np.median([item[0] for item in line_results]))
+
+    target_report = render_target_text(
+        result, config["target"], row_top, new_lower_start, angle
+    )
     scanner_report = apply_scanner_effect(
         result,
         target_report,
@@ -418,7 +506,69 @@ def main():
         row_top,
         new_lower_start,
         config.get("scanner_effect", {"enabled": True}),
+        protected_x_strips=config.get("line_strips", []),
     )
+    output = np.asarray(result)
+    pixels_above = bool(np.array_equal(output[:row_top], source_array[:row_top]))
+    if canvas_mode == "preserve":
+        expected_downstream = source_array[lower_start : source.height - expand_by]
+    else:
+        expected_downstream = source_array[lower_start:]
+    downstream_exact = bool(
+        np.array_equal(output[new_lower_start:], expected_downstream)
+    )
+    output_gray = np.mean(output, axis=2)
+    divider_checks = [
+        bool(
+            all(
+                np.any(output_gray[y, left:right] < 180)
+                for y in range(row_top, new_lower_start)
+            )
+        )
+        for left, right in line_strips
+    ]
+    bbox = target_report["text_bbox"]
+    destination = target_report["destination"]
+    absolute_text_box = [
+        destination[0] + bbox[0],
+        destination[1] + bbox[1],
+        destination[0] + bbox[2],
+        destination[1] + bbox[3],
+    ]
+    text_patch = output[
+        absolute_text_box[1] : absolute_text_box[3],
+        absolute_text_box[0] : absolute_text_box[2],
+    ]
+    target_box = config["target"]["box"]
+    final_review = {
+        "pixels_above_row_unchanged": pixels_above,
+        "downstream_exact_translation": downstream_exact,
+        "all_dividers_continuous": all(divider_checks),
+        "divider_checks": divider_checks,
+        "preserved_centers_within_1px": all(
+            item["center_error_px"] <= 1 for item in preserved
+        ),
+        "rendered_angle_matches_detected": math.isclose(
+            target_report["angle_degrees"], angle, abs_tol=1e-9
+        ),
+        "scanner_scope_unchanged": scanner_report.get(
+            "changed_pixels_outside_scope", 0
+        )
+        == 0
+        and scanner_report.get("protected_line_pixels_changed", 0) == 0,
+        "black_core_pixels_present": bool(np.any(np.all(text_patch == 0, axis=2))),
+        "generated_text_clear_of_borders": bool(
+            absolute_text_box[0] > target_box[0]
+            and absolute_text_box[2] < target_box[2]
+            and absolute_text_box[1] > row_top
+            and absolute_text_box[3] < new_lower_start
+        ),
+    }
+    final_review["passed"] = bool(all(final_review.values()))
+    if not final_review["passed"]:
+        failed = [key for key, value in final_review.items() if not value]
+        raise ValueError(f"Final review failed: {', '.join(failed)}")
+
     save_outputs(result, source, config)
 
     report_path = config.get("report")
@@ -426,13 +576,36 @@ def main():
         report = {
             "input_size": list(source.size),
             "output_size": list(result.size),
+            "job_validation": {
+                key: validated_job[key]
+                for key in (
+                    "schema",
+                    "status",
+                    "source_sha256",
+                    "crop_sha256",
+                    "job_digest",
+                    "confirmation_mode",
+                )
+            },
             "row": row,
             "source_match": source_match,
+            "skew": {
+                "line_angles_degrees": [round(item[0], 5) for item in line_results],
+                "line_inlier_counts": [item[1] for item in line_results],
+                "target_angle_degrees": round(angle, 5),
+                "rendered_angle_degrees": round(target_report["angle_degrees"], 5),
+            },
+            "background": {
+                "whole_cell_white_fill": False,
+                "source_scan_texture_only": True,
+                "old_target_repair_pixels": cleared_target_pixels,
+            },
             "source_row_height": source_height,
             "output_row_height": new_height,
             "preserved": preserved,
             "target": target_report,
             "scanner_effect": scanner_report,
+            "final_review": final_review,
         }
         Path(report_path).write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"

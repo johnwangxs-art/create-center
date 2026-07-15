@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from job_evidence import validate_job_binding
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -234,6 +236,7 @@ def render_target(result, target, angle_degrees, row_top, new_lower_start, base)
 def main():
     args = parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    validated_job = validate_job_binding(config)
     base = load_base_module()
     source_image = Image.open(require(config, "input")).convert("RGB")
     source_match = base.validate_source_match(config, source_image.size)
@@ -324,6 +327,7 @@ def main():
         row_top,
         new_lower_start,
         config.get("scanner_effect", {"enabled": True}),
+        protected_x_strips=config.get("line_strips", []),
     )
 
     output = np.asarray(result_image)
@@ -375,7 +379,8 @@ def main():
         ),
         "scanner_scope_unchanged": scanner_report.get(
             "changed_pixels_outside_scope", 0
-        ) == 0,
+        ) == 0
+        and scanner_report.get("protected_line_pixels_changed", 0) == 0,
     }
     final_review["passed"] = bool(all(final_review.values()))
     if not final_review["passed"]:
@@ -419,6 +424,17 @@ def main():
     report = {
         "input_size": list(source_image.size),
         "output_size": list(result_image.size),
+        "job_validation": {
+            key: validated_job[key]
+            for key in (
+                "schema",
+                "status",
+                "source_sha256",
+                "crop_sha256",
+                "job_digest",
+                "confirmation_mode",
+            )
+        },
         "preview": str(preview_path) if preview_path else None,
         "row": {
             "top": row_top,
